@@ -1,0 +1,14 @@
+/target
+**/target
+**/node_modules
+**/dist
+apps/desktop/src-tauri/gen
+apps/desktop/dist
+.DS_Store
+Thumbs.db
+*.log
+.idea
+.vscode
+*.swp
+.env
+.env.*
