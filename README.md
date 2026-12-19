@@ -1,69 +1,113 @@
 # WeClean / 微信桌面端智能清理工具
 
-WeClean 是面向 **macOS 与 Windows** 的微信桌面端缓存清理工具。它使用共享的 Rust 核心库完成路径发现、安全分类、保留策略与清理执行，并提供：
+WeClean 是面向 **macOS 与 Windows** 的微信桌面端智能缓存清理工具。它用共享的 Rust 核心库完成路径发现、安全分类、保留策略与清理执行，并提供：
 
 - 轻量 **Tauri v2** 桌面托盘应用（默认中文界面）
 - 可独立运行的命令行工具 `weclean`，便于无界面自动化
 
-本仓库是原生桌面应用代码，不包含 Web 站点发布。
+本仓库是原生桌面应用代码，正式目标平台是 macOS 与 Windows。Linux 可用于开发核心库与 CLI。
 
-## 架构
+## 项目定位
+
+微信桌面端会在本机积累小程序缓存、系统缓存、日志和临时文件。WeClean 只处理这些可清理分类，并在扫描与删除前反复校验路径，避免误伤聊天记录、账号数据和用户保存文件。
+
+核心库不依赖 GUI。CLI 与桌面端共用同一套流程：
+
+1. 发现微信 3.x / 4.x 数据目录
+2. 仅收集小程序缓存、系统缓存、日志、临时文件与用户自定义路径
+3. 应用硬编码保护名单、保留天数、白名单与体积 / 剩余空间阈值
+4. 默认 dry-run 预览；真正清理时默认移入系统回收站 / 废纸篓
+5. 将结果写入 JSON 清理历史
+
+## 核心特性
+
+### 路径发现
+
+扫描时按当前平台探测微信数据目录。Linux 开发机会同时探测 macOS 与 Windows 布局，便于本地测试。
+
+**macOS**
+
+- `~/Library/Containers/com.tencent.xinWeChat/Data/`
+- `.../Library/Application Support/com.tencent.xinWeChat/`
+- `.../Library/Caches/`、`.../Caches/`
+- 微信 4.x 小程序运行时：`Data/.wxapplet/` 下的 `Applet`、`WMPF`、`packages`、`WmpfCache`、`WeAppOld`、`cache`、`web`、`xlog`
+- `Documents/app_data/radium/WmpfCache`、`Documents/cacheDir`
+- `Documents/xwechat_files/<account>/temp|cache`
+- 日志与临时目录：`Library/Logs`、`tmp`
+
+**Windows**
+
+- `%USERPROFILE%\Documents\WeChat Files\`（含 `Applet`、`WMPF`、`WeChatAppEx`，以及各账号下的 `Applet`）
+- `%APPDATA%\Tencent\WeChat\`（`log` / `logs` / `temp`，以及 `XPlugin` 中的 cache / log / temp）
+- 微信 4.x：`%APPDATA%\Tencent\xwechat\`（日志、`radium` 缓存与小程序目录、网页 profile 缓存、`xplugin`）
+- `%USERPROFILE%\xwechat_files\<account>\temp|cache`
+- `%LOCALAPPDATA%\Temp\WeChat Files`
+- 用户自定义路径
+
+`XPlugin` / `xplugin` 只收集其中的缓存、日志和临时目录，不会把插件运行时本身当作可删目标。自定义路径若指向用户主目录或系统文档根目录，会被视为过宽路径并拒绝作为清理目标。
+
+### 零聊天记录丢失的安全保护
+
+以下规则写死在 `crates/core` 中，**不能通过配置关闭**。即使用户把自定义路径误指向这些位置，保护检查仍会拦截。
+
+受保护目录名（大小写不敏感）：
+
+- 聊天数据：`Msg`、`db_storage`
+- 用户保存文件：`FileStorage`、`file_storage`
+- 账号凭据与配置：`login`、`config`、`all users`、`all_users`、`sqlite`
+- 其他敏感目录：`backup`、`head_imgs`、`keyvalue`、`mmappedkv`、`newmmappedkv`、`preferences`
+
+受保护文件：
+
+- 聊天数据库：`MSG*.db`、`*.db`、`*.sqlite`、`*.sqlite3`，以及 `-wal` / `-shm` 附属文件
+- 可执行文件与动态库：`.exe`、`.dll`、`.dylib`、`.so`、`.msi`、`.sys`、`.ocx`
+
+额外约束：
+
+- 目录遍历不跟随符号链接；删除前若目标本身是符号链接，也会拒绝
+- 删除前再次确认路径落在已发现的微信根目录或允许的自定义路径内
+- 遍历时遇到受保护目录会立即停止向下
+
+### 保留策略、阈值与删除方式
+
+- 保留最近 N 天访问过的小程序（默认 7 天）
+- 可按小程序 AppID 加入白名单
+- 可设置“可清理缓存超过 X MB”或“磁盘剩余低于 Y GB”才触发清理；两个阈值都未设置时允许清理，任一条件满足即可清理
+- CLI 可用 `--ignore-thresholds` 忽略阈值
+- 默认 **dry-run 预览**，不删除任何文件
+- 真正清理时默认 **移入回收站 / 废纸篓**；永久删除需显式开启
+- 回收站操作失败时不会自动改成永久删除
+
+配置与历史默认写在：
+
+- macOS：`~/Library/Application Support/WeClean/`（`config.json`、`history.json`）
+- Windows：`%APPDATA%\WeClean\`
+
+## 项目结构
 
 ```
 WeClean
 ├── crates/core          共享核心：发现 / 防护 / 扫描 / 清理 / 历史 / 计划任务导出
-├── crates/cli           独立 CLI：scan、clean、schedule-export
-└── apps/desktop         Tauri v2 + React + TypeScript + Vite 托盘 GUI
+├── crates/cli           独立 CLI：scan、clean、schedule-export、history
+├── apps/desktop         Tauri v2 + React + TypeScript + Vite 托盘 GUI
+├── .github/workflows    CI 与发布工作流
+└── LICENSE              Apache License 2.0
 ```
 
-核心库不依赖 GUI。CLI 与桌面端都通过同一套 API 调用：
+桌面端功能包括：系统托盘（打开窗口、扫描、退出；关闭窗口时隐藏到托盘）、按分类展示占用、dry-run 预览与清理、保留策略编辑、每周计划导出，以及清理历史查看。
 
-1. 发现微信 3.x / 4.x 数据目录
-2. 仅收集小程序缓存、系统缓存、日志、临时文件与用户自定义路径
-3. 应用硬编码保护名单、保留天数、白名单与体积阈值
-4. 默认 dry-run 预览；真正清理时默认移入系统回收站
-5. 将结果写入 JSON 清理历史
+## 快速上手
 
-## 安全设计（零聊天丢失）
+### 依赖
 
-以下规则写死在 `crates/core` 中，**不能通过配置关闭**：
+- Rust stable
+- Node.js 20+（CI 使用 Node.js 22）
+- macOS：Xcode Command Line Tools
+- Windows：Microsoft C++ Build Tools 与 WebView2
 
-- 永不删除聊天数据库与目录：`Msg/`、`msg/`、`MSG*.db`、`*.db`、`*.sqlite`、`db_storage/`
-- 永不删除账号凭据与配置：`login/`、`config/`、`all_users/`、`sqlite/`
-- 永不删除用户保存文件：`FileStorage/` 以及账号目录中的用户文档
-- 永不删除可执行文件与动态库：`.exe`、`.dll`、`.dylib`、`.so`
-- 不跟随符号链接，删除前再次校验路径必须落在已发现的微信根目录内
-- 即使用户把自定义路径误指向账号目录或 `Msg/`，保护检查仍会拦截
+### CLI 常用命令
 
-智能保留策略：
-
-- 保留最近 N 天访问过的小程序（默认 7 天，可改为 14 天等）
-- 可设置“缓存超过 X MB”或“磁盘剩余低于 Y GB”才触发清理
-- 可按小程序 AppID 加入白名单
-- 默认 **先预览再清理**，默认 **移入回收站 / 废纸篓**，永久删除需显式开启
-
-## 支持的路径
-
-### macOS
-
-- `~/Library/Containers/com.tencent.xinWeChat/Data/Library/Application Support/com.tencent.xinWeChat/`
-- `~/Library/Containers/com.tencent.xinWeChat/Data/Library/Caches/`
-- `~/Library/Containers/com.tencent.xinWeChat/Data/Caches/`
-- 微信 4.x 小程序运行时：`Data/.wxapplet/`（`Applet`、`WMPF`、`packages`、`xlog` 等）
-- 日志与临时目录：`Library/Logs`、`tmp`
-- 用户自定义路径
-
-### Windows
-
-- `%USERPROFILE%\Documents\WeChat Files\`（含 `Applet`、账号下 `Applet`）
-- `%APPDATA%\Tencent\WeChat\`（`XPlugin` 中的 cache/log/temp、日志目录）
-- 微信 4.x：`%APPDATA%\Tencent\xwechat\`、`%USERPROFILE%\xwechat_files\<account>\temp|cache`
-- `%LOCALAPPDATA%\Temp\WeChat Files`
-- 用户自定义路径
-
-`XPlugin` 只清理其中的缓存、日志和临时目录，不会删除插件运行时本身。
-
-## CLI 用法
+在仓库根目录可用 `cargo run -p weclean -- ...` 直接调用；安装后把下面的 `weclean` 换成实际可执行文件即可。
 
 ```bash
 # 扫描占用
@@ -79,6 +123,9 @@ weclean clean --apply
 # 永久删除（需明确指定）
 weclean clean --apply --permanent
 
+# 忽略体积 / 剩余空间阈值
+weclean clean --apply --ignore-thresholds
+
 # 导出每周计划：默认周三 10:00
 weclean schedule-export --platform macos --weekday 3 --hour 10 --minute 0 --output ~/Library/LaunchAgents/app.weclean.desktop.plist
 weclean schedule-export --platform windows --weekday 3 --hour 10 --minute 0 --output WeClean.xml --powershell
@@ -87,55 +134,22 @@ weclean schedule-export --platform windows --weekday 3 --hour 10 --minute 0 --ou
 weclean history
 ```
 
-配置与历史默认写在：
+`clean` 在未传入 `--apply` 时一律按 dry-run 处理。`--apply` 与 `--dry-run` 不能同时使用。`schedule-export` 仅支持 `macos` 与 `windows`。
 
-- macOS：`~/Library/Application Support/WeClean/`
-- Windows：`%APPDATA%\WeClean\`
-
-## 桌面端功能
-
-- 系统托盘：打开窗口、扫描、退出；关闭窗口时隐藏到托盘
-- 按分类展示磁盘占用
-- 一键 dry-run 预览与清理
-- 保留策略编辑：天数、阈值、白名单、自定义路径、永久删除开关
-- 每周计划：例如每周三 10:00，可导出 launchd plist 或 Windows 任务计划
-- 清理历史查看
-
-## 构建说明
-
-### 依赖
-
-- Rust stable
-- Node.js 20+
-- macOS：Xcode Command Line Tools
-- Windows：Microsoft C++ Build Tools 与 WebView2
-- Linux 仅用于开发核心库 / CLI；桌面端正式目标是 macOS 与 Windows
-
-### 测试与编译
-
-```bash
-cargo test
-cd apps/desktop
-npm install
-npm run build
-```
-
-### 运行 CLI
+本地开发示例：
 
 ```bash
 cargo run -p weclean -- scan
 cargo run -p weclean -- clean --dry-run
 ```
 
-### 运行桌面端
+### 桌面端开发与打包
 
 ```bash
 cd apps/desktop
 npm install
 npm run tauri dev
 ```
-
-### 打包
 
 ```bash
 # macOS
@@ -150,15 +164,29 @@ npm install
 npm run tauri build -- --target x86_64-pc-windows-msvc
 ```
 
-GitHub Actions 工作流见 [`.github/workflows/release.yml`](.github/workflows/release.yml)，会构建：
+GitHub Actions 发布工作流见 [`.github/workflows/release.yml`](.github/workflows/release.yml)，会构建 macOS arm64 / x64 与 Windows x64 的 CLI 和桌面安装包。
 
-- macOS arm64 / x64
-- Windows x64
+## 本地测试
 
-的 CLI 与桌面安装包。
+```bash
+# Rust 工作区测试
+cargo test
 
-## 开发注意
+# 前端类型检查与构建
+cd apps/desktop
+npm install
+npm run typecheck
+npm run build
+```
+
+CI 还会在 Linux 上安装桌面构建依赖，并执行 `cargo test --workspace --exclude weclean-desktop` 与 `cargo check -p weclean-desktop`。详见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)。
+
+## 使用注意
 
 - 清理前请先退出微信，避免文件占用导致部分失败
 - 首次在真实环境使用时，请先执行 `clean --dry-run` 核对预览列表
-- 回收站模式依赖系统废纸篓 / Recycle Bin；失败时不会自动改成永久删除
+- 回收站模式依赖系统废纸篓 / Recycle Bin
+
+## 开源协议
+
+本仓库以 [Apache License 2.0](LICENSE) 发布。
