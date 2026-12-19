@@ -1,0 +1,16 @@
+[package]
+name = "weclean"
+description = "WeClean command-line interface for WeChat desktop cache cleanup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "weclean"
+path = "src/main.rs"
+
+[dependencies]
+weclean-core.workspace = true
+clap.workspace = true
+serde_json.workspace = true

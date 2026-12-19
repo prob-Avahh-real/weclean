@@ -1,0 +1,21 @@
+[package]
+name = "weclean-core"
+description = "WeChat desktop cache discovery, safety guards, retention, and cleanup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+walkdir.workspace = true
+chrono.workspace = true
+dirs.workspace = true
+trash.workspace = true
+uuid.workspace = true
+fs4.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
