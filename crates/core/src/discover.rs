@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use crate::category::CacheCategory;
-use crate::platform::{DiscoveryContext, HostPlatform};
-use crate::protect::should_skip_dir;
+use crate::platform::{is_real_dir, is_real_file, DiscoveryContext, HostPlatform};
+use crate::protect::{should_skip_dir, validate_custom_path};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiscoveredRoot {
@@ -26,10 +26,18 @@ pub struct CleanTarget {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RejectedCustomPath {
+    pub path: PathBuf,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiscoveryResult {
     pub platform: HostPlatform,
     pub roots: Vec<DiscoveredRoot>,
     pub targets: Vec<CleanTarget>,
+    #[serde(default)]
+    pub rejected_custom_paths: Vec<RejectedCustomPath>,
 }
 
 pub fn discover(ctx: &DiscoveryContext) -> DiscoveryResult {
@@ -46,16 +54,30 @@ pub fn discover(ctx: &DiscoveryContext) -> DiscoveryResult {
         }
     }
 
+    let allowed_roots: Vec<PathBuf> = roots
+        .iter()
+        .filter(|root| root.exists)
+        .map(|root| root.path.clone())
+        .collect();
+    let mut rejected_custom_paths = Vec::new();
+
     for custom in &ctx.custom_paths {
-        push_root(&mut roots, custom, "自定义路径");
-        if custom.exists() && !crate::protect::is_overbroad_root(custom, &ctx.home, &ctx.documents)
-        {
-            targets.push(CleanTarget {
-                path: custom.clone(),
-                category: CacheCategory::Custom,
-                root_label: "自定义路径".into(),
-                mini_program_scope: looks_like_miniprogram_dir(custom),
-            });
+        match validate_custom_path(custom, ctx, &allowed_roots) {
+            Ok(canonical) => {
+                push_root(&mut roots, &canonical, "自定义路径");
+                targets.push(CleanTarget {
+                    mini_program_scope: looks_like_miniprogram_dir(&canonical),
+                    path: canonical,
+                    category: CacheCategory::Custom,
+                    root_label: "自定义路径".into(),
+                });
+            }
+            Err(reason) => {
+                rejected_custom_paths.push(RejectedCustomPath {
+                    path: custom.clone(),
+                    reason,
+                });
+            }
         }
     }
 
@@ -64,6 +86,7 @@ pub fn discover(ctx: &DiscoveryContext) -> DiscoveryResult {
         platform: ctx.platform,
         roots,
         targets,
+        rejected_custom_paths,
     }
 }
 
@@ -188,12 +211,7 @@ fn discover_macos(
         false,
     );
 
-    collect_named_targets(
-        &app_support,
-        "macOS Application Support",
-        targets,
-        6,
-    );
+    collect_named_targets(&app_support, "macOS Application Support", targets, 6);
     collect_account_temp_targets(
         &data.join("Documents").join("xwechat_files"),
         "macOS xwechat_files",
@@ -262,7 +280,11 @@ fn discover_windows(
         "Windows WeChat/Temp",
         false,
     );
-    collect_xplugin_cache_targets(&legacy_app.join("XPlugin"), "Windows WeChat/XPlugin", targets);
+    collect_xplugin_cache_targets(
+        &legacy_app.join("XPlugin"),
+        "Windows WeChat/XPlugin",
+        targets,
+    );
     collect_named_targets(&legacy_app, "Windows Tencent/WeChat", targets, 5);
 
     let xwechat = ctx.appdata.join("Tencent").join("xwechat");
@@ -282,12 +304,11 @@ fn discover_windows(
         false,
     );
     collect_radium_applets(&xwechat.join("radium"), targets);
-    collect_profile_caches(&xwechat.join("radium").join("web").join("profiles"), targets);
-    collect_xplugin_cache_targets(
-        &xwechat.join("xplugin"),
-        "Windows xwechat/xplugin",
+    collect_profile_caches(
+        &xwechat.join("radium").join("web").join("profiles"),
         targets,
     );
+    collect_xplugin_cache_targets(&xwechat.join("xplugin"), "Windows xwechat/xplugin", targets);
 
     let xwechat_files = ctx.home.join("xwechat_files");
     push_root(roots, &xwechat_files, "Windows xwechat_files");
@@ -310,7 +331,7 @@ fn collect_legacy_account_applets(wechat_files: &Path, targets: &mut Vec<CleanTa
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path.is_dir() {
+        if !is_real_dir(&path) {
             continue;
         }
         let name = entry.file_name().to_string_lossy().to_string();
@@ -336,7 +357,7 @@ fn collect_account_temp_targets(root: &Path, label: &str, targets: &mut Vec<Clea
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path.is_dir() {
+        if !is_real_dir(&path) {
             continue;
         }
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
@@ -373,6 +394,9 @@ fn collect_radium_applets(radium: &Path, targets: &mut Vec<CleanTarget>) {
         return;
     };
     for entry in entries.flatten() {
+        if !is_real_dir(&entry.path()) {
+            continue;
+        }
         let applet = entry.path().join("applet");
         add_if_exists(
             targets,
@@ -390,7 +414,16 @@ fn collect_profile_caches(profiles: &Path, targets: &mut Vec<CleanTarget>) {
     };
     for entry in entries.flatten() {
         let base = entry.path();
-        for name in ["Cache", "Code Cache", "GPUCache", "DawnCache", "ShaderCache"] {
+        if !is_real_dir(&base) {
+            continue;
+        }
+        for name in [
+            "Cache",
+            "Code Cache",
+            "GPUCache",
+            "DawnCache",
+            "ShaderCache",
+        ] {
             add_if_exists(
                 targets,
                 base.join(name),
@@ -403,7 +436,7 @@ fn collect_profile_caches(profiles: &Path, targets: &mut Vec<CleanTarget>) {
 }
 
 fn collect_xplugin_cache_targets(xplugin: &Path, label: &str, targets: &mut Vec<CleanTarget>) {
-    if !xplugin.exists() {
+    if !is_real_dir(xplugin) {
         return;
     }
     // 只收集插件目录中的 cache/log/temp，绝不把整个 XPlugin 运行时当作可删目标。
@@ -440,7 +473,7 @@ fn collect_named_targets(
     targets: &mut Vec<CleanTarget>,
     max_depth: usize,
 ) {
-    if !root.exists() {
+    if !is_real_dir(root) {
         return;
     }
     for entry in WalkDir::new(root)
@@ -491,7 +524,7 @@ fn add_if_exists(
     label: impl Into<String>,
     mini_program_scope: bool,
 ) {
-    if path.exists() {
+    if is_real_dir(&path) || is_real_file(&path) {
         targets.push(CleanTarget {
             path,
             category,
@@ -505,7 +538,7 @@ fn push_root(roots: &mut Vec<DiscoveredRoot>, path: &Path, label: &str) {
     roots.push(DiscoveredRoot {
         path: path.to_path_buf(),
         label: label.to_string(),
-        exists: path.exists(),
+        exists: is_real_dir(path) || is_real_file(path),
     });
 }
 

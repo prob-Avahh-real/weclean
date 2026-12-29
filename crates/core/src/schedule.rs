@@ -198,7 +198,8 @@ mod tests {
             minute: 0,
             enabled: true,
         };
-        let exported = export_schedule(HostPlatform::Macos, &schedule, "/usr/local/bin/weclean").unwrap();
+        let exported =
+            export_schedule(HostPlatform::Macos, &schedule, "/usr/local/bin/weclean").unwrap();
         assert!(exported.contents.contains("<integer>3</integer>"));
         assert!(exported.contents.contains("<integer>10</integer>"));
         assert!(exported.contents.contains("clean"));
@@ -207,7 +208,8 @@ mod tests {
     #[test]
     fn exports_windows_xml_and_powershell() {
         let schedule = ScheduleConfig::default();
-        let exported = export_schedule(HostPlatform::Windows, &schedule, "C:\\Tools\\weclean.exe").unwrap();
+        let exported =
+            export_schedule(HostPlatform::Windows, &schedule, "C:\\Tools\\weclean.exe").unwrap();
         assert!(exported.contents.contains("<Wednesday />"));
         let ps = export_windows_powershell(&schedule, "C:\\Tools\\weclean.exe").unwrap();
         assert!(ps.contains("Wednesday"));

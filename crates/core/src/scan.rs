@@ -11,7 +11,7 @@ use crate::config::CleanConfig;
 use crate::discover::{discover, CleanTarget, DiscoveryResult};
 use crate::disk::{disk_status, evaluate_thresholds, DiskStatus, ThresholdDecision};
 use crate::error::Result;
-use crate::platform::{is_within, DiscoveryContext};
+use crate::platform::{is_real_dir, is_real_file, is_symlink, is_within, DiscoveryContext};
 use crate::protect::{is_protected_path, should_skip_dir};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,12 +132,21 @@ fn collect_target_items(
     items: &mut Vec<ScanItem>,
     mini_program_access: &mut BTreeMap<String, SystemTime>,
 ) -> Result<()> {
-    if !target.path.exists() {
+    if is_symlink(&target.path) {
         return Ok(());
     }
-
-    if target.path.is_file() {
-        push_file_item(target, &target.path, whitelist, cutoff, items, mini_program_access)?;
+    if is_real_file(&target.path) {
+        push_file_item(
+            target,
+            &target.path,
+            whitelist,
+            cutoff,
+            items,
+            mini_program_access,
+        )?;
+        return Ok(());
+    }
+    if !is_real_dir(&target.path) {
         return Ok(());
     }
 
@@ -182,7 +191,7 @@ fn push_file_item(
     items: &mut Vec<ScanItem>,
     mini_program_access: &mut BTreeMap<String, SystemTime>,
 ) -> Result<()> {
-    if !is_within(path, &target.path) && path != target.path {
+    if !is_within(path, &target.path) {
         items.push(ScanItem {
             path: path.to_path_buf(),
             category: target.category,
@@ -349,22 +358,21 @@ fn empty_breakdown() -> BTreeMap<String, CategoryBreakdown> {
         .collect()
 }
 
-pub fn allowed_roots(ctx: &DiscoveryContext, discovery: &DiscoveryResult) -> Vec<PathBuf> {
+pub fn allowed_roots(_ctx: &DiscoveryContext, discovery: &DiscoveryResult) -> Vec<PathBuf> {
     let mut roots: BTreeSet<PathBuf> = BTreeSet::new();
     for root in &discovery.roots {
-        if root.exists {
+        if root.exists && !is_symlink(&root.path) {
             roots.insert(root.path.clone());
         }
     }
     for target in &discovery.targets {
-        roots.insert(target.path.clone());
-    }
-    for custom in &ctx.custom_paths {
-        roots.insert(custom.clone());
+        if !is_symlink(&target.path) {
+            roots.insert(target.path.clone());
+        }
     }
     roots.into_iter().collect()
 }
 
 pub fn path_is_allowed(path: &Path, roots: &[PathBuf]) -> bool {
-    roots.iter().any(|root| is_within(path, root) || path == root)
+    roots.iter().any(|root| is_within(path, root))
 }

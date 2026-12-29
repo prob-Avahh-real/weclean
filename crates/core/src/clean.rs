@@ -8,11 +8,9 @@ use crate::category::CacheCategory;
 use crate::config::{CleanConfig, DeleteMode};
 use crate::error::{CoreError, Result};
 use crate::history::{append_history, HistoryCategory, HistoryEntry};
-use crate::platform::DiscoveryContext;
+use crate::platform::{has_symlink_between, is_real_dir, is_symlink, DiscoveryContext};
 use crate::protect::is_protected_path;
-use crate::scan::{
-    allowed_roots, path_is_allowed, scan, ItemDisposition, ScanItem, ScanReport,
-};
+use crate::scan::{allowed_roots, path_is_allowed, scan, ItemDisposition, ScanItem, ScanReport};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CleanPlan {
@@ -50,10 +48,14 @@ pub struct OsRemover;
 
 impl Remover for OsRemover {
     fn remove(&self, path: &Path, mode: DeleteMode) -> Result<()> {
+        let meta = fs::symlink_metadata(path)?;
+        if meta.file_type().is_symlink() {
+            return Err(CoreError::Protected(path.to_path_buf()));
+        }
         match mode {
             DeleteMode::Trash => trash::delete(path).map_err(|e| CoreError::Trash(e.to_string())),
             DeleteMode::Permanent => {
-                if path.is_dir() {
+                if meta.is_dir() {
                     fs::remove_dir_all(path)?;
                 } else {
                     fs::remove_file(path)?;
@@ -186,23 +188,22 @@ pub fn guard_delete_path(path: &Path, roots: &[PathBuf]) -> Result<()> {
     if is_protected_path(path) {
         return Err(CoreError::Protected(path.to_path_buf()));
     }
+    if is_symlink(path) {
+        return Err(CoreError::Protected(path.to_path_buf()));
+    }
     if !path_is_allowed(path, roots) {
         return Err(CoreError::PathEscape(path.to_path_buf()));
     }
-    if fs::symlink_metadata(path)
-        .map(|m| m.file_type().is_symlink())
-        .unwrap_or(false)
-    {
-        return Err(CoreError::Protected(path.to_path_buf()));
+    let inside_safe_root = roots.iter().any(|root| {
+        path_is_allowed(path, std::slice::from_ref(root)) && !has_symlink_between(path, root)
+    });
+    if !inside_safe_root {
+        return Err(CoreError::PathEscape(path.to_path_buf()));
     }
     Ok(())
 }
 
-fn prune_empty_dirs(
-    dirs: &[PathBuf],
-    roots: &[PathBuf],
-    targets: &[crate::discover::CleanTarget],
-) {
+fn prune_empty_dirs(dirs: &[PathBuf], roots: &[PathBuf], targets: &[crate::discover::CleanTarget]) {
     let target_roots: Vec<PathBuf> = targets.iter().map(|t| t.path.clone()).collect();
     let mut candidates = dirs.to_vec();
     candidates.sort();
@@ -215,7 +216,11 @@ fn prune_empty_dirs(
             if target_roots.iter().any(|t| t == &current) {
                 break;
             }
-            if !path_is_allowed(&current, roots) || is_protected_path(&current) {
+            if !path_is_allowed(&current, roots)
+                || is_protected_path(&current)
+                || is_symlink(&current)
+                || !is_real_dir(&current)
+            {
                 break;
             }
             match fs::read_dir(&current) {

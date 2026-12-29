@@ -9,11 +9,7 @@ use weclean_core::{
 };
 
 #[derive(Parser, Debug)]
-#[command(
-    name = "weclean",
-    about = "WeClean / 微信桌面端智能清理工具",
-    version
-)]
+#[command(name = "weclean", about = "WeClean / 微信桌面端智能清理工具", version)]
 struct Cli {
     /// 输出 JSON
     #[arg(long, global = true)]
@@ -122,6 +118,12 @@ fn cmd_scan(json: bool) -> Result<(), Box<dyn std::error::Error>> {
             root.label,
             root.path.display()
         );
+    }
+    if !report.discovery.rejected_custom_paths.is_empty() {
+        println!("已拒绝的自定义路径:");
+        for item in &report.discovery.rejected_custom_paths {
+            println!("  - {} ({})", item.path.display(), item.reason);
+        }
     }
     println!();
     println!("分类占用:");
