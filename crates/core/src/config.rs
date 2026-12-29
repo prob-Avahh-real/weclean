@@ -6,17 +6,12 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::platform::DiscoveryContext;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum DeleteMode {
+    #[default]
     Trash,
     Permanent,
-}
-
-impl Default for DeleteMode {
-    fn default() -> Self {
-        Self::Trash
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

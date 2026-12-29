@@ -14,15 +14,19 @@ pub mod scan;
 pub mod schedule;
 
 pub use category::CacheCategory;
-pub use clean::{apply, apply_with, preview, CleanPlan, CleanResult, OsRemover, Remover};
+pub use clean::{
+    apply, apply_with, guard_delete_path, preview, CleanPlan, CleanResult, OsRemover, Remover,
+};
 pub use config::{CleanConfig, DeleteMode, ScheduleConfig};
-pub use discover::{discover, CleanTarget, DiscoveredRoot, DiscoveryResult};
+pub use discover::{discover, CleanTarget, DiscoveredRoot, DiscoveryResult, RejectedCustomPath};
 pub use disk::{disk_status, DiskStatus, ThresholdDecision};
 pub use error::{CoreError, Result};
 pub use format::format_bytes;
 pub use history::{append_history, load_history, HistoryEntry, HistoryLog};
 pub use platform::{DiscoveryContext, HostPlatform};
-pub use protect::{is_protected_path, PROTECTED_DIR_NAMES};
+pub use protect::{
+    is_overbroad_root, is_protected_path, validate_custom_path, PROTECTED_DIR_NAMES,
+};
 pub use scan::{scan, ItemDisposition, ScanItem, ScanReport};
 pub use schedule::{export_schedule, export_windows_powershell, ScheduleExport};
 

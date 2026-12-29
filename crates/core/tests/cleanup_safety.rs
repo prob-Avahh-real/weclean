@@ -71,7 +71,11 @@ fn macos_tree() -> (TempDir, DiscoveryContext) {
         4096,
     );
     write_sized(
-        &data.join("Library").join("Caches").join("ImageCache").join("a.bin"),
+        &data
+            .join("Library")
+            .join("Caches")
+            .join("ImageCache")
+            .join("a.bin"),
         1024,
     );
     write_sized(&data.join("Caches").join("legacy.cache"), 512);
@@ -238,7 +242,10 @@ fn macos_path_discovery_finds_miniprogram_and_caches() {
     let (_dir, ctx) = macos_tree();
     let result = discover(&ctx);
     assert_eq!(result.platform, HostPlatform::Macos);
-    assert!(result.roots.iter().any(|r| r.exists && r.label.contains("容器")));
+    assert!(result
+        .roots
+        .iter()
+        .any(|r| r.exists && r.label.contains("容器")));
     assert!(result.targets.iter().any(|t| t.path.ends_with("Applet")));
     assert!(result
         .targets
@@ -272,8 +279,10 @@ fn byte_counting_matches_written_sizes() {
     let applet_bytes: u64 = report
         .items
         .iter()
-        .filter(|i| i.path.to_string_lossy().contains(".wxapplet/Applet")
-            || i.path.to_string_lossy().contains(".wxapplet\\Applet"))
+        .filter(|i| {
+            i.path.to_string_lossy().contains(".wxapplet/Applet")
+                || i.path.to_string_lossy().contains(".wxapplet\\Applet")
+        })
         .map(|i| i.bytes)
         .sum();
     assert_eq!(applet_bytes, 2048 + 4096);
@@ -304,33 +313,39 @@ fn chat_databases_are_never_deleted_even_if_custom_path_points_at_them() {
     config.retention_days = 0;
 
     let report = scan(&ctx, &config).unwrap();
-    assert!(report.items.iter().any(|i| {
-        i.path.ends_with("MSG0.db") && i.disposition == ItemDisposition::KeepProtected
-    }) || !report.items.iter().any(|i| i.path.ends_with("MSG0.db") && i.disposition == ItemDisposition::Delete));
+    assert!(
+        report.items.iter().any(|i| {
+            i.path.ends_with("MSG0.db") && i.disposition == ItemDisposition::KeepProtected
+        }) || !report
+            .items
+            .iter()
+            .any(|i| i.path.ends_with("MSG0.db") && i.disposition == ItemDisposition::Delete)
+    );
 
     let result = apply(&ctx, &config, false).unwrap();
     assert!(db.exists(), "MSG0.db must survive cleanup");
-    assert!(
-        ctx.macos_container_data()
-            .join("Documents")
-            .join("xwechat_files")
-            .join("wxid_demo")
-            .join("db_storage")
-            .join("message")
-            .join("message_0.db")
-            .exists()
-    );
-    assert!(
-        ctx.macos_container_data()
-            .join("Documents")
-            .join("xwechat_files")
-            .join("wxid_demo")
-            .join("msg")
-            .join("file")
-            .join("saved.pdf")
-            .exists()
-    );
-    assert!(result.errors.iter().all(|e| !e.contains("deleted protected")));
+    assert!(ctx
+        .macos_container_data()
+        .join("Documents")
+        .join("xwechat_files")
+        .join("wxid_demo")
+        .join("db_storage")
+        .join("message")
+        .join("message_0.db")
+        .exists());
+    assert!(ctx
+        .macos_container_data()
+        .join("Documents")
+        .join("xwechat_files")
+        .join("wxid_demo")
+        .join("msg")
+        .join("file")
+        .join("saved.pdf")
+        .exists());
+    assert!(result
+        .errors
+        .iter()
+        .all(|e| !e.contains("deleted protected")));
 }
 
 #[test]
@@ -506,7 +521,10 @@ fn db_file_inside_cache_dir_is_protected() {
     write_sized(&sneaky, 100);
     let config = aged_config();
     apply(&ctx, &config, false).unwrap();
-    assert!(sneaky.exists(), "database files in cache folders must be kept");
+    assert!(
+        sneaky.exists(),
+        "database files in cache folders must be kept"
+    );
 }
 
 #[test]

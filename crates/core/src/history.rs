@@ -1,8 +1,9 @@
 use std::fs;
 use std::path::Path;
 
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use time::format_description::well_known::Rfc3339;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::category::CacheCategory;
@@ -43,7 +44,9 @@ impl HistoryEntry {
     pub fn new(dry_run: bool, delete_mode: DeleteMode) -> Self {
         Self {
             id: Uuid::new_v4().to_string(),
-            timestamp: Utc::now().to_rfc3339(),
+            timestamp: OffsetDateTime::now_utc()
+                .format(&Rfc3339)
+                .unwrap_or_else(|_| "unknown".into()),
             dry_run,
             delete_mode,
             bytes_planned: 0,

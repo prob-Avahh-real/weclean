@@ -1,5 +1,7 @@
 # WeClean / 微信桌面端智能清理工具
 
+**中文** · [English](README.en.md)
+
 WeClean 是面向 **macOS 与 Windows** 的微信桌面端智能缓存清理工具。它用共享的 Rust 核心库完成路径发现、安全分类、保留策略与清理执行，并提供：
 
 - 轻量 **Tauri v2** 桌面托盘应用（默认中文界面）
@@ -44,7 +46,7 @@ WeClean 是面向 **macOS 与 Windows** 的微信桌面端智能缓存清理工�
 - `%LOCALAPPDATA%\Temp\WeChat Files`
 - 用户自定义路径
 
-`XPlugin` / `xplugin` 只收集其中的缓存、日志和临时目录，不会把插件运行时本身当作可删目标。自定义路径若指向用户主目录或系统文档根目录，会被视为过宽路径并拒绝作为清理目标。
+`XPlugin` / `xplugin` 只收集其中的缓存、日志和临时目录，不会把插件运行时本身当作可删目标。自定义路径必须是绝对路径，且会先解析 `..` 与真实路径。相对路径、符号链接、用户主目录、文档、桌面、WeClean 自身配置目录，以及无法识别为微信数据位置的路径，都会被拒绝。
 
 ### 零聊天记录丢失的安全保护
 
@@ -59,14 +61,15 @@ WeClean 是面向 **macOS 与 Windows** 的微信桌面端智能缓存清理工�
 
 受保护文件：
 
-- 聊天数据库：`MSG*.db`、`*.db`、`*.sqlite`、`*.sqlite3`，以及 `-wal` / `-shm` 附属文件
+- 聊天数据库：`MSG*.db`、`*.db`、`*.sqlite`、`*.sqlite3`，以及 `-wal` / `-shm` / `-journal` 附属文件
 - 可执行文件与动态库：`.exe`、`.dll`、`.dylib`、`.so`、`.msi`、`.sys`、`.ocx`
 
 额外约束：
 
-- 目录遍历不跟随符号链接；删除前若目标本身是符号链接，也会拒绝
-- 删除前再次确认路径落在已发现的微信根目录或允许的自定义路径内
+- 目录遍历不跟随嵌套符号链接；若缓存根目录本身是符号链接，则整棵目标跳过，避免走出微信目录
+- 删除前再次确认路径落在已发现的微信根目录或已校验的自定义路径内，并检查从文件到根目录之间没有符号链接
 - 遍历时遇到受保护目录会立即停止向下
+- 安全模型与对抗性测试说明见 [SECURITY.md](SECURITY.md)
 
 ### 保留策略、阈值与删除方式
 
@@ -169,17 +172,21 @@ GitHub Actions 发布工作流见 [`.github/workflows/release.yml`](.github/work
 ## 本地测试
 
 ```bash
-# Rust 工作区测试
-cargo test
+# 格式、静态检查与 Rust 工作区测试
+cargo fmt --all -- --check
+cargo clippy --workspace --exclude weclean-desktop --all-targets -- -D warnings
+cargo test --workspace --exclude weclean-desktop
 
 # 前端类型检查与构建
 cd apps/desktop
-npm install
+npm ci
 npm run typecheck
 npm run build
 ```
 
-CI 还会在 Linux 上安装桌面构建依赖，并执行 `cargo test --workspace --exclude weclean-desktop` 与 `cargo check -p weclean-desktop`。详见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)。
+对抗性安全用例在 `crates/core/tests/adversarial_safety.rs`，覆盖符号链接根目录、嵌套符号链接逃逸、`..` 自定义路径、过宽路径、SQLite 附属文件，以及回收站失败后不得改永久删除。
+
+CI 会执行格式检查、Clippy（warnings as errors）、`cargo audit`、Rust 测试，以及桌面端 TypeScript 类型检查 / 构建 / Clippy。详见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)。
 
 ## 使用注意
 

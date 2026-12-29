@@ -48,6 +48,7 @@ export interface ScanReport {
     platform: string;
     roots: { path: string; label: string; exists: boolean }[];
     targets: { path: string; category: CacheCategory; root_label: string }[];
+    rejected_custom_paths?: { path: string; reason: string }[];
   };
   items: ScanItem[];
   categories: CategoryBreakdown[];

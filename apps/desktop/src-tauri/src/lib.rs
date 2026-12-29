@@ -7,8 +7,9 @@ use tauri::{
     Manager, WindowEvent,
 };
 use weclean_core::{
-    apply, export_schedule, export_windows_powershell, load_history, preview, scan, CleanConfig,
-    CleanPlan, CleanResult, DiscoveryContext, HistoryLog, HostPlatform, ScanReport, ScheduleExport,
+    apply, discover, export_schedule, export_windows_powershell, load_history, preview, scan,
+    validate_custom_path, CleanConfig, CleanPlan, CleanResult, DiscoveryContext, HistoryLog,
+    HostPlatform, ScanReport, ScheduleExport,
 };
 
 struct AppState {
@@ -66,16 +67,25 @@ fn apply_clean(state: tauri::State<AppState>, dry_run: bool) -> Result<CleanResu
 
 #[tauri::command]
 fn get_config(state: tauri::State<AppState>) -> Result<CleanConfig, String> {
-    state
-        .config
-        .lock()
-        .map(|c| c.clone())
-        .map_err(map_err)
+    state.config.lock().map(|c| c.clone()).map_err(map_err)
 }
 
 #[tauri::command]
 fn save_config(state: tauri::State<AppState>, config: CleanConfig) -> Result<CleanConfig, String> {
     let ctx = state.ctx.lock().map_err(map_err)?;
+    let mut probe = ctx.clone();
+    probe.custom_paths.clear();
+    let discovered = discover(&probe);
+    let allowed_roots: Vec<_> = discovered
+        .roots
+        .iter()
+        .filter(|root| root.exists)
+        .map(|root| root.path.clone())
+        .collect();
+    for custom in &config.custom_paths {
+        validate_custom_path(custom, &ctx, &allowed_roots)
+            .map_err(|reason| format!("自定义路径被拒绝: {} ({reason})", custom.display()))?;
+    }
     config.save(&ctx.config_path()).map_err(map_err)?;
     drop(ctx);
     {
@@ -110,7 +120,15 @@ fn export_weekly_schedule(
     };
     let program = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(|dir| dir.join(if cfg!(windows) { "weclean.exe" } else { "weclean" })))
+        .and_then(|p| {
+            p.parent().map(|dir| {
+                dir.join(if cfg!(windows) {
+                    "weclean.exe"
+                } else {
+                    "weclean"
+                })
+            })
+        })
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| "weclean".into());
     export_schedule(platform, &config.schedule, &program).map_err(map_err)
